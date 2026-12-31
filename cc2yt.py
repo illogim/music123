@@ -173,4 +173,11 @@ def _finish(vid, title):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:  # noqa: BLE001
+        try:
+            ntfy("ERROR: " + str(e)[:140])
+        except Exception:
+            pass
+        raise
