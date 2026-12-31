@@ -42,6 +42,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
+      - name: Build PO token provider (bgutil)
+        run: |
+          git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git
+          cd bgutil-ytdlp-pot-provider/server
+          corepack enable
+          yarn install --frozen-lockfile
+          npx tsc
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -68,6 +75,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
+      - name: Build PO token provider (bgutil)
+        run: |
+          git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git
+          cd bgutil-ytdlp-pot-provider/server
+          corepack enable
+          yarn install --frozen-lockfile
+          npx tsc
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -92,6 +106,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
+      - name: Build PO token provider (bgutil)
+        run: |
+          git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git
+          cd bgutil-ytdlp-pot-provider/server
+          corepack enable
+          yarn install --frozen-lockfile
+          npx tsc
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
@@ -116,6 +137,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
+      - name: Build PO token provider (bgutil)
+        run: |
+          git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git
+          cd bgutil-ytdlp-pot-provider/server
+          corepack enable
+          yarn install --frozen-lockfile
+          npx tsc
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
