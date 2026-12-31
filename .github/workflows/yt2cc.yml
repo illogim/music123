@@ -1,0 +1,48 @@
+name: convert
+on:
+  repository_dispatch:
+    types: [convert]
+  workflow_dispatch:
+    inputs:
+      query:
+        description: 'YouTube link or search'
+        required: true
+      jobid:
+        description: 'job id (result goes to ntfy.sh/svinyt-res-<jobid>)'
+        required: false
+        default: 'manual'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yt-convert
+  cancel-in-progress: false
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install yt-dlp
+        run: pip install --quiet yt-dlp
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Convert
+        env:
+          QUERY: ${{ github.event.client_payload.query || inputs.query }}
+          JOBID: ${{ github.event.client_payload.jobid || inputs.jobid }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python cc2yt.py
