@@ -1,6 +1,6 @@
 -- PC 1 / ground: radar_station check, then radar_station
 -- Attach an Ender Modem to the PC and a wired modem to Radar Bearing.
-local RADAR_NAME = "create_radar:radar_bearing_2"
+local RADAR_NAMES = { "create_radar:radar_bearing_2", "create_radar:monitor_2" }
 local role="TX"
 local TRAVEL_SPEED = 9
 local TRACK_TTL = 15
@@ -240,13 +240,15 @@ local function classify_track(t)
 end
 
 local function findRadar()
-    local preferred = peripheral.wrap(RADAR_NAME)
-    if preferred and preferred.getTracks then return preferred, RADAR_NAME end
+    for _, nm in ipairs(RADAR_NAMES) do
+        local p = peripheral.wrap(nm)
+        if p and p.getTracks then return p, nm end
+    end
     local one, name
     for _, n in ipairs(peripheral.getNames()) do
         local p = peripheral.wrap(n)
-        if p and p.getTracks and p.getRange then
-            if one then return nil, "Multiple radars: set RADAR_NAME" end
+        if p and p.getTracks then
+            if one then return one, "Multiple radar devices" end
             one, name = p, n
         end
     end
