@@ -1,204 +1,131 @@
--- chat.lua - чат с GLM (Z.ai) прямо из терминала CC:Tweaked
--- Настройка: файл ai_key рядом с программой:
---   строка 1: API ключ (xxxx...)
---   строка 2: модель (напр. glm-4.5-air / glm-4.6)   [опционально]
---   строка 3: endpoint (если ключ от GLM Coding Plan:
---             https://api.z.ai/api/coding/paas/v4/chat/completions) [опционально]
--- Команды: /clear - очистить память, /quit - выход
+-- chat.lua - чат с ассистентом (GLM)
+-- Соло-мир: мост на ПК (START_CHAT.bat, 127.0.0.1:7331)
+-- Сервер SvinSMP: через GitHub issue #1 (нужен файл gh_token с токеном)
+local LOCAL = "http://127.0.0.1:7331"
+local REPO = "illogim/music123"
+local ISSUE = 1
 
-local CFG_FILE = "ai_key"
-local API = "https://api.z.ai/api/paas/v4/chat/completions"
-local KEY, MODEL = "", "glm-4.5-air"
+local GH_TOKEN = ""
 do
-  local f = fs.open(CFG_FILE, "r")
-  if f then
-    KEY = (f.readLine() or ""):gsub("%s+", "")
-    local m = f.readLine()
-    if m and #m:gsub("%s+", "") > 0 then MODEL = m:gsub("%s+", "") end
-    local e = f.readLine()
-    if e and #e:gsub("%s+", "") > 0 then API = e:gsub("%s+", "") end
-    f.close()
-  end
-end
-if KEY == "" then
-  printError("Нет файла ai_key:")
-  print("  строка 1 - API ключ Z.ai")
-  print("  строка 2 - модель (glm-4.5-air)")
-  print("  строка 3 - endpoint (для Coding Plan)")
-  return
-end
-
-local SYSTEM = "Ты — помощник игрока в Minecraft с модом ComputerCraft (Lua). "
-    .. "Отвечай на русском, кратко и по делу. Если просят код на Lua для CC:Tweaked — давай готовый код."
-
-local history = { { role = "system", content = SYSTEM } }
-local MAX_CTX = 24      -- сколько сообщений помнить
-local LOGFILE = "chat_log.txt"
-local w, h = term.getSize()
-
-local function saveLog(role, text)
-  local f = fs.open(LOGFILE, "a")
-  if f then
-    f.writeLine("[" .. role .. "] " .. text:gsub("\n", " "))
-    f.close()
+  local tf = fs.open("gh_token", "r")
+  if tf then
+    GH_TOKEN = ((tf.readLine() or ""):gsub("%s+", ""))
+    tf.close()
   end
 end
 
-local function wrap(text, width)
+local mode = "gh"
+do
+  local r = http.get(LOCAL .. "/ping")
+  if r then
+    r.close()
+    mode = "local"
+  end
+end
+
+term.clear()
+term.setCursorPos(1, 1)
+print("CHAT s GLM | mode: " .. mode)
+if mode == "gh" then
+  print("novye soobshcheniya prihodyat cherez 5-15 sek")
+end
+print("Enter - otpravit, pustaya stroka - vyhod")
+print("")
+
+local lastSeen = 0 -- id последнего прочитанного коммента (gh)
+
+local function ghSend(text)
+  local body = textutils.serialiseJSON({ body = "ME: " .. text })
+  local h, err = http.post(
+    "https://api.github.com/repos/" .. REPO .. "/issues/" .. ISSUE .. "/comments",
+    body, {
+      ["Authorization"] = "token " .. GH_TOKEN,
+      ["Accept"] = "application/vnd.github+json",
+      ["User-Agent"] = "cc-chat",
+      ["Content-Type"] = "application/json",
+    })
+  if not h then return false, err end
+  local code = h.getResponseCode and h.getResponseCode() or 0
+  h.close()
+  return code == 201, code
+end
+
+local function ghPoll()
+  local url = "https://api.github.com/repos/" .. REPO .. "/issues/" .. ISSUE
+    .. "/comments?per_page=100"
+  local h = http.get(url, { ["Authorization"] = "token " .. GH_TOKEN,
+                            ["User-Agent"] = "cc-chat" })
+  if not h then return nil end
+  local body = h.readAll()
+  h.close()
+  local ok, list = pcall(textutils.unserialiseJSON, body)
+  if not ok or type(list) ~= "table" then return nil end
   local out = {}
-  local first = true
-  for para in text:gmatch("[^\n]+") do
-    if not first then out[#out + 1] = "" end
-    first = false
-    local line = ""
-    for word in para:gmatch("%S+") do
-      local cand = line == "" and word or line .. " " .. word
-      if #cand <= width then
-        line = cand
-      else
-        if line ~= "" then out[#out + 1] = line end
-        while #word > width do
-          out[#out + 1] = word:sub(1, width)
-          word = word:sub(width + 1)
-        end
-        line = word
-      end
+  for _, c in ipairs(list) do
+    c.id = tonumber(c.id) or 0
+    if c.id > lastSeen and type(c.body) == "string" and c.body:sub(1, 4) == "GLM:" then
+      lastSeen = math.max(lastSeen, c.id)
+      out[#out + 1] = c.body:sub(6)
+    elseif c.id > lastSeen then
+      lastSeen = math.max(lastSeen, c.id)
     end
-    if line ~= "" then out[#out + 1] = line end
   end
   return out
 end
 
-local function header()
-  local old = term.getTextColor()
-  term.setTextColor(colours.white)
-  term.setBackgroundColor(colours.blue)
-  term.setCursorPos(1, 1)
-  term.write(" GLM CHAT " .. string.rep(" ", math.max(0, w - 10)) .. "/clear /quit ")
-  term.setBackgroundColor(colours.black)
-  term.setTextColor(old)
-  print("")
+local function send(text)
+  if mode == "local" then
+    local h = http.post(LOCAL .. "/msg", text)
+    if h then h.close() return true end
+    return false
+  end
+  local ok, err = ghSend(text)
+  if not ok then
+    printError("github send fail: " .. tostring(err))
+  end
+  return ok
 end
 
-local function spinner(done)
-  local chars = { "|", "/", "-", "\\" }
-  local i = 0
-  while not done() do
-    i = i + 1
-    local x, y = term.getCursorPos()
-    term.setTextColor(colours.yellow)
-    term.write(chars[(i % 4) + 1])
-    term.setTextColor(colours.white)
-    term.setCursorPos(x, y)
-    sleep(0.15)
-  end
-  local x, y = term.getCursorPos()
-  term.clearLine()
-  term.setCursorPos(x, y)
-end
-
-local function ask(userText)
-  history[#history + 1] = { role = "user", content = userText }
-  saveLog("ТЫ", userText)
-  while #history > MAX_CTX + 1 do table.remove(history, 2) end
-
-  local body = textutils.serialiseJSON({
-    model = MODEL,
-    messages = history,
-    temperature = 0.6,
-    stream = false,
-  })
-
-  local result, err
-  local finished = false
-  local function doRequest()
-    local h, e = http.post(API, body, {
-      ["Authorization"] = "Bearer " .. KEY,
-      ["Content-Type"] = "application/json",
-    })
-    if not h then
-      err = tostring(e or "нет соединения с " .. API)
-      finished = true
-      return
-    end
-    local code = h.getResponseCode and h.getResponseCode() or 0
-    local resp = h.readAll()
-    h.close()
-    if code ~= 200 then
-      err = "HTTP " .. code .. ": " .. resp:sub(1, 160)
-      finished = true
-      return
-    end
-    local ok, data = pcall(textutils.unserialiseJSON, resp)
-    if not ok or type(data) ~= "table" then
-      err = "битый ответ от API"
-      finished = true
-      return
-    end
-    local msg = data.choices and data.choices[1]
-        and data.choices[1].message and data.choices[1].message.content
-    if not msg then
-      err = "в ответе нет сообщения: " .. resp:sub(1, 120)
-      finished = true
-      return
-    end
-    result = msg
-    finished = true
-  end
-
-  parallel.waitForAny(doRequest, function() spinner(function() return finished end) end)
-
-  term.setTextColor(colours.orange)
-  if err then
-    print("ОШИБКА: " .. err)
-    print("(проверь ai_key / модель / интернет)")
-    term.setTextColor(colours.white)
+local function pollReply()
+  if mode == "local" then
+    local r = http.get(LOCAL .. "/reply")
+    if not r then return nil end
+    local body = r.readAll()
+    r.close()
+    if body ~= "" then return body end
     return nil
   end
-  term.setTextColor(colours.aqua)
-  print("")
-  for _, ln in ipairs(wrap(result, w - 1)) do
-    print(" " .. ln)
+  local msgs = ghPoll()
+  if type(msgs) == "table" then
+    for _, m in ipairs(msgs) do
+      print(m)
+    end
+    if #msgs > 0 then return "" end -- уже напечатано
   end
-  term.setTextColor(colours.white)
-  print("")
-  history[#history + 1] = { role = "assistant", content = result }
-  saveLog("GLM", result)
-  return result
+  return nil
 end
-
--- старт
-term.clear()
-term.setCursorPos(1, 1)
-header()
-print(" модель: " .. MODEL)
-print(" /clear - забыть разговор, /quit - выход")
-print("")
-local inputs = {}
 
 while true do
-  term.setTextColor(colours.lime)
   term.write("> ")
-  term.setTextColor(colours.white)
-  local msg = read(nil, inputs)
-  if msg and msg ~= "" then
-    inputs[#inputs + 1] = msg
-    msg = msg:gsub("^%s+", ""):gsub("%s+$", "")
-    local low = msg:lower()
-    if low == "/quit" or low == "/exit" then
-      term.clear()
-      term.setCursorPos(1, 1)
-      return
-    elseif low == "/clear" then
-      history = { { role = "system", content = SYSTEM } }
-      term.clear()
-      term.setCursorPos(1, 1)
-      header()
-      term.setTextColor(colours.yellow)
-      print(" память очищена")
-      print("")
-    else
-      ask(msg)
+  local msg = read()
+  if not msg or msg:gsub("%s+", "") == "" then break end
+
+  if not send(msg) then
+    printError("Most/auth nedostupen. Prover START_CHAT.bat ili gh_token")
+  else
+    term.write("...")
+    local deadline = os.clock() + 300
+    while os.clock() < deadline do
+      local r = pollReply()
+      if r ~= nil then
+        if r ~= "" then print(r) end
+        break
+      end
+      sleep(mode == "gh" and 3 or 1)
+      term.write(".")
     end
+    if os.clock() >= deadline then print("timeout") end
   end
+  print("")
 end
+print("chat closed")
