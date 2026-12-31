@@ -81,6 +81,7 @@ end
 local fmt, floor, abs, sqrt = string.format,math.floor,math.abs,math.sqrt
 local origin, online, bearing, previous, hit = nil,false,nil,{},{}
 local filter, follow, trailOn, page, lastFrame = 1,true,true,1,{}
+local padOn = true
 local filters={"ALL","AIR","PEOPLE","MOBS"}
 local function visible(t)
     return filter==1 or (filter==2 and t.kind=="aero") or
@@ -687,6 +688,20 @@ local function draw()
     -- Keep the map controls clickable when a contact moves underneath them.
     spot(2,2,"[-]","5","7","out")
     spot(mw-3,2,"[+]","5","7","in")
+    spot(5,2,"PAD","5","7","pad")
+    -- панель управления поверх карты (включается кнопкой PAD)
+    if padOn and mw>=10 then
+        spot(2,4,"[-]","0","7","pzout")
+        spot(6,4,"[+]","0","7","pzin")
+        spot(2,6," < ","0","7","pleft")
+        spot(6,6," ^ ","0","7","pup")
+        spot(2,8," > ","0","7","pright")
+        spot(6,8," v ","0","7","pdown")
+        spot(2,10,"HOM","9","7","phome")
+        spot(6,10,"FIT","5","7","pfit")
+        spot(2,12,"TRL",trailOn and "5" or "3","7","ptrl")
+        spot(6,12,"FLT","9","7","pfilt")
+    end
     spot(2,h-2,"HOME","9","7","home")
     spot(mw-4,h-2,autoFit and "AUTO" or " FIT","5","7","fit")
     panel(list,t)
@@ -729,6 +744,17 @@ local function zoom(factor,x,y)
 end
 local function action(act)
     if act=="quit" then return true
+    elseif act=="pad" then padOn=not padOn
+    elseif act=="pzout" then zoom(2)
+    elseif act=="pzin" then zoom(0.5)
+    elseif act=="pleft" then follow=false; center_x=center_x-scale*4
+    elseif act=="pright" then follow=false; center_x=center_x+scale*4
+    elseif act=="pup" then follow=false; center_z=center_z-scale*4
+    elseif act=="pdown" then follow=false; center_z=center_z+scale*4
+    elseif act=="phome" then locate()
+    elseif act=="pfit" then autoFit=true; locate(); fit()
+    elseif act=="ptrl" then trailOn=not trailOn
+    elseif act=="pfilt" then filter=filter%#filters+1; page=1; selected=nil
     elseif act=="home" then locate()
     elseif act=="in" then zoom(0.5)
     elseif act=="out" then zoom(2)
