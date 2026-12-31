@@ -181,19 +181,25 @@ local function drawMenu(sel)
       setColors(i == sel and ACCENT or colours.black, colours.white)
       term.setCursorPos(w - 1 - #dur, y)
       term.write(dur)
-    else
+    elseif i < total then
       local li = links[i - #files]
-      local nm = fit(li.name, w - 10)
-      if i == sel then
-        setColors(ACCENT, colours.white)
-      else
-        setColors(colours.black, colours.cyan)
+      if li then
+        local nm = fit(li.name, w - 10)
+        if i == sel then
+          setColors(ACCENT, colours.white)
+        else
+          setColors(colours.black, colours.cyan)
+        end
+        term.setCursorPos(1, y)
+        term.write(" » " .. nm)
+        setColors(colours.black, colours.lightGrey)
+        term.setCursorPos(w - 4, y)
+        term.write("URL")
       end
-      term.setCursorPos(1, y)
-      term.write(" » " .. nm)
+    else
       setColors(colours.black, colours.lightGrey)
-      term.setCursorPos(w - 4, y)
-      term.write("URL")
+      term.setCursorPos(1, y)
+      term.write(string.rep(" ", w))
     end
   end
 
