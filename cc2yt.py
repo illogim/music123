@@ -78,6 +78,21 @@ def run(cmd, **kw):
         raise RuntimeError("cmd failed: " + " ".join(cmd)[:120])
 
 
+# PO-token провайдер (bgutil): если собран в воркфлоу - yt-dlp проходит
+# bot-check даже с датацентровых IP
+POT_SCRIPT = "bgutil-ytdlp-pot-provider/server/build/generate_once.js"
+
+
+def yt_dlp_args(extra=None):
+    args = ["yt-dlp"]
+    if extra:
+        args += extra
+    if os.path.exists(POT_SCRIPT):
+        args += ["--extractor-args",
+                 "youtubepot-bgutilscript:script_path=" + os.path.abspath(POT_SCRIPT)]
+    return args
+
+
 def _http_get(url, timeout=60):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (yt2cc)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -196,8 +211,8 @@ CLIENTS = [None, "tv", "ios", "mweb", "android"]
 def resolve(query):
     target = query if re.match(r"https?://", query) else "ytsearch1:" + query
     for cl in CLIENTS:
-        args = ["yt-dlp", "--no-playlist", "--skip-download",
-                "--print", "id", "--print", "title"]
+        args = yt_dlp_args(["--no-playlist", "--skip-download",
+                            "--print", "id", "--print", "title"])
         if cl:
             args += ["--extractor-args", f"youtube:player_client={cl}"]
         args.append(target)
@@ -244,12 +259,12 @@ def _finish(vid, title, cl, src_pre=None):
     else:
         src = src_pre
         if not src:
-            dl = ["yt-dlp", "--no-playlist", "-f", "bestaudio",
-                  "-o", "src.%(ext)s"]
+            base = yt_dlp_args(["--no-playlist", "-f", "bestaudio",
+                                "-o", "src.%(ext)s"])
             if cl:
-                dl += ["--extractor-args", f"youtube:player_client={cl}"]
-            dl.append(f"https://www.youtube.com/watch?v={vid}")
-            run(dl)
+                base += ["--extractor-args", f"youtube:player_client={cl}"]
+            base.append(f"https://www.youtube.com/watch?v={vid}")
+            run(base)
             srcs = [f for f in glob.glob("src.*") if not f.endswith(".pcm")]
             if not srcs:
                 fail("download failed")
