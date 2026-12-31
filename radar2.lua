@@ -82,6 +82,7 @@ local fmt, floor, abs, sqrt = string.format,math.floor,math.abs,math.sqrt
 local origin, online, bearing, previous, hit = nil,false,nil,{},{}
 local filter, follow, trailOn, page, lastFrame = 1,true,true,1,{}
 local padOn = true
+local hudOn = true
 local filters={"ALL","AIR","PEOPLE","MOBS"}
 local function visible(t)
     return filter==1 or (filter==2 and t.kind=="aero") or
@@ -629,11 +630,13 @@ local function draw()
     end
     local mid=floor((mw+1)/2)
     local cy=floor((mh+1)/2)+1
-    spot(mid,2,"N","0","f")
-    spot(mid,h-2,"S","3","f")
-    spot(1,cy,"W","3","f")
-    spot(mw,cy,"E","3","f")
-    if not follow then spot(mid,cy,"+","3","f") end
+    if hudOn then
+        spot(mid,2,"N","0","f")
+        spot(mid,h-2,"S","3","f")
+        spot(1,cy,"W","3","f")
+        spot(mw,cy,"E","3","f")
+        if not follow then spot(mid,cy,"+","3","f") end
+    end
     if origin then
         local x,y=project(origin.x,origin.z)
         spot(x,y,"+","f","5","home")
@@ -686,9 +689,12 @@ local function draw()
         end
     end
     -- Keep the map controls clickable when a contact moves underneath them.
-    spot(2,2,"[-]","5","7","out")
-    spot(mw-3,2,"[+]","5","7","in")
-    spot(5,2,"PAD","5","7","pad")
+    if hudOn then
+        spot(2,2,"[-]","5","7","out")
+        spot(mw-3,2,"[+]","5","7","in")
+        spot(5,2,"PAD","5","7","pad")
+    end
+    spot(mw-7,2,"UI","5","7","hud")
     -- панель управления поверх карты (включается кнопкой PAD)
     if padOn and mw>=10 then
         spot(2,4,"[-]","0","7","pzout")
@@ -702,31 +708,35 @@ local function draw()
         spot(2,12,"TRL",trailOn and "5" or "3","7","ptrl")
         spot(6,12,"FLT","9","7","pfilt")
     end
-    spot(2,h-2,"HOME","9","7","home")
-    spot(mw-4,h-2,autoFit and "AUTO" or " FIT","5","7","fit")
-    panel(list,t)
-    fill(1,"","0","7")
-    put(1,1," CREATE ","f","5")
-    put(9,1," RADAR ","0","7")
-    put(16,1,"R "..(radarRange and fmt("%.0f",radarRange) or "---"),"9","7")
-    if w>=42 then put(25,1,role.." #"..tostring(stationId or "--"),"3","7") end
-    put(w-7,1,demo and "  DEMO  " or online and "  LIVE  " or "  LOST  ","f",demo and "4" or online and "5" or "e")
-    do
-        if message~="" then fill(h-1," "..message,"4","b")
-        elseif not online then fill(h-1," "..(radarName or "Connecting..."),"1","b")
-        elseif t then
-            fill(h-1,fmt(" %s %s X%.0f Y%.0f Z%.0f  %.1fb/s",t.stale and "CACHE" or "SEL",
-                label(t):sub(1,10),t.x,t.y,t.z,t.speed),"0","7")
-        else
-            fill(h-1,fmt(" X%.0f Z%.0f  %s  GROUND",center_x,center_z,filters[filter]),"3","7")
-        end
+    if hudOn then
+        spot(2,h-2,"HOME","9","7","home")
+        spot(mw-4,h-2,autoFit and "AUTO" or " FIT","5","7","fit")
+    end
+    if hudOn then panel(list,t) end
+    if hudOn then
+        fill(1,"","0","7")
+        put(1,1," CREATE ","f","5")
+        put(9,1," RADAR ","0","7")
+        put(16,1,"R "..(radarRange and fmt("%.0f",radarRange) or "---"),"9","7")
+        if w>=42 then put(25,1,role.." #"..tostring(stationId or "--"),"3","7") end
+        put(w-7,1,demo and "  DEMO  " or online and "  LIVE  " or "  LOST  ","f",demo and "4" or online and "5" or "e")
         do
-            fill(h,"","3","f")
-            put(1,h," FILTER ","9","b","filter")
-            put(10,h," TRAIL ",trailOn and "5" or "8","b","trail")
-            put(18,h," CENTER ","9","b","center")
-            put(27,h,demo and " DEMO " or " GROUND ","4","b")
-            if w>=44 then put(w-6,h," QUIT ","3","b","quit") end
+            if message~="" then fill(h-1," "..message,"4","b")
+            elseif not online then fill(h-1," "..(radarName or "Connecting..."),"1","b")
+            elseif t then
+                fill(h-1,fmt(" %s %s X%.0f Y%.0f Z%.0f  %.1fb/s",t.stale and "CACHE" or "SEL",
+                    label(t):sub(1,10),t.x,t.y,t.z,t.speed),"0","7")
+            else
+                fill(h-1,fmt(" X%.0f Z%.0f  %s  GROUND",center_x,center_z,filters[filter]),"3","7")
+            end
+            do
+                fill(h,"","3","f")
+                put(1,h," FILTER ","9","b","filter")
+                put(10,h," TRAIL ",trailOn and "5" or "8","b","trail")
+                put(18,h," CENTER ","9","b","center")
+                put(27,h,demo and " DEMO " or " GROUND ","4","b")
+                if w>=44 then put(w-6,h," QUIT ","3","b","quit") end
+            end
         end
     end
     flush()
@@ -745,6 +755,7 @@ end
 local function action(act)
     if act=="quit" then return true
     elseif act=="pad" then padOn=not padOn
+    elseif act=="hud" then hudOn=not hudOn
     elseif act=="pzout" then zoom(2)
     elseif act=="pzin" then zoom(0.5)
     elseif act=="pleft" then follow=false; center_x=center_x-scale*4
