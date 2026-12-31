@@ -92,15 +92,39 @@ def main():
         fail("Empty query")
 
     # 1) resolve video id + title
-    target = QUERY if re.match(r"https?://", QUERY) else "ytsearch1:" + QUERY
-    print("yt-dlp version:", sh(["yt-dlp", "--version"]).stdout.strip())
-    p = sh(["yt-dlp", "--no-playlist", "--skip-download",
-            "--print", "id", "--print", "title", target])
-    print(f"[debug] rc={p.returncode} out={p.stdout[:200]!r} err={p.stderr[:400]!r}")
-    lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
+    if re.match(r"https?://", QUERY):
+        target = QUERY
+        p = sh(["yt-dlp", "--no-playlist", "--skip-download",
+                "--print", "id", "--print", "title", target])
+        print(f"[debug] rc={p.returncode} out={p.stdout[:200]!r} err={p.stderr[:400]!r}")
+        lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
+    else:
+        # поиск: на раннерах выдача может отличаться, пробуем два режима
+        target = "ytsearch1:" + QUERY
+        p = sh(["yt-dlp", "--no-playlist", "--skip-download",
+                "--print", "id", "--print", "title", target])
+        print(f"[debug] search rc={p.returncode} out={p.stdout[:200]!r} err={p.stderr[:300]!r}")
+        lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
+        if len(lines) < 2:
+            target = "ytsearch5:" + QUERY
+            p = sh(["yt-dlp", "--flat-playlist", "--print", "id", "--print", "title", target])
+            print(f"[debug] flat rc={p.returncode} out={p.stdout[:300]!r} err={p.stderr[:300]!r}")
+            lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
+            if len(lines) >= 2:
+                # flat-режим: пары id/title; берём первый id и его title
+                vid, title = lines[0], lines[1]
+                print(f"resolved via flat: {vid} | {title}")
+                _finish(vid, title)
+                return
     if p.returncode != 0 or len(lines) < 2:
         fail("resolve: " + (p.stderr or p.stdout or f"rc={p.returncode} empty output")[-300:])
     vid, title = lines[0], lines[-1]
+    print(f"resolved: {vid} | {title}")
+    _finish(vid, title)
+
+
+def _finish(vid, title):
+    global QUERY
     fname = f"{slug(title)}-{vid}.dfpwm"
     print("video:", vid, "|", title, "->", fname)
 
