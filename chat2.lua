@@ -105,12 +105,67 @@ local function pollReply()
   return nil
 end
 
+-- снимок данных радара для ассистента
+local function radarSnapshot()
+  local names = { "create_radar:radar_bearing_2", "create_radar:monitor_2" }
+  local r
+  for _, nm in ipairs(names) do r = r or peripheral.wrap(nm) end
+  if not r then
+    for _, n in ipairs(peripheral.getNames()) do
+      local p = peripheral.wrap(n)
+      if p and p.getTracks then r = p break end
+    end
+  end
+  if not r or not r.getTracks then return "radar not found (net ustroystva s getTracks)" end
+  local ok, tracks = pcall(r.getTracks)
+  if not ok or type(tracks) ~= "table" then return "getTracks failed" end
+  local known = {}
+  do
+    local f = fs.open("known.lua", "r")
+    if f then
+      f.close()
+      local ok2, t = pcall(dofile, "known.lua")
+      if ok2 and type(t) == "table" then known = t end
+    end
+  end
+  local out = { "radar data:" }
+  local n = 0
+  for _, t in pairs(tracks) do
+    if type(t) == "table" then
+      n = n + 1
+      if n <= 20 then
+        local p = t.position or t.pos or {}
+        local id = tostring(t.id or "?")
+        local nick = known[id:lower()] or known[id:gsub("%-", "")] or ""
+        out[#out + 1] = string.format("%d %s %s x=%d y=%d z=%d %s",
+          n, tostring(t.category or "?"), tostring(t.entityType or "?"),
+          math.floor((p.x or 0) + 0.5), math.floor((p.y or 0) + 0.5),
+          math.floor((p.z or 0) + 0.5), nick ~= "" and ("nick=" .. nick) or "")
+      end
+    end
+  end
+  if n == 0 then out[#out + 1] = "targets: 0" end
+  out[#out + 1] = "total: " .. n
+  return table.concat(out, "\n")
+end
+
 while true do
   term.write("> ")
   local msg = read()
   if not msg or msg:gsub("%s+", "") == "" then break end
 
-  if not send(msg) then
+  local text = msg
+  if msg:sub(1, 6) == "!radar" then
+    local data = radarSnapshot()
+    local q = msg:sub(7)
+    if q and q:gsub("%s+", "") ~= "" then
+      text = data .. "\nquestion: " .. q
+    else
+      text = data
+    end
+  end
+
+  if not send(text) then
     printError("Most/auth nedostupen. Prover START_CHAT.bat ili gh_token")
   else
     term.write("...")
