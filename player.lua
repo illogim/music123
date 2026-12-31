@@ -589,9 +589,13 @@ local function playRelay(input)
         if ev and ev.event == "message" and type(ev.message) == "string" then
           local msg = ev.message
           if msg:sub(1, 6) == "ERROR:" then
-            printError(msg)
-            sleep(2.5)
-            return "stopped"
+            if msg:find("bot", 1, true) then
+              -- воркфлоу сам перезапускается на новом раннере - ждём дальше
+            else
+              printError(msg)
+              sleep(2.5)
+              return "stopped"
+            end
           elseif msg:match("^https?://") then
             -- готово: играем прямую ссылку циклично
             return playStreamLoop({ kind = "url", url = msg })
@@ -600,8 +604,8 @@ local function playRelay(input)
       end
     end
 
-    if (os.epoch("local") - started) / 1000 > 480 then
-      printError("Timeout: GitHub did not answer in 8 min")
+    if (os.epoch("local") - started) / 1000 > 600 then
+      printError("Timeout: GitHub did not answer in 10 min")
       sleep(2)
       return "stopped"
     end
