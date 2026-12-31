@@ -82,6 +82,28 @@ def slug(title: str) -> str:
     return t[:32] or "track"
 
 
+# клиенты YouTube: на датацентровых IP часто "Sign in to confirm you're not a bot",
+# перебираем пока какой-нибудь не сработает
+CLIENTS = [None, "tv", "ios", "mweb", "android"]
+
+
+def resolve(query):
+    target = query if re.match(r"https?://", query) else "ytsearch1:" + query
+    for cl in CLIENTS:
+        args = ["yt-dlp", "--no-playlist", "--skip-download",
+                "--print", "id", "--print", "title"]
+        if cl:
+            args += ["--extractor-args", f"youtube:player_client={cl}"]
+        args.append(target)
+        p = sh(args)
+        print(f"[debug] client={cl or 'default'} rc={p.returncode} "
+              f"out={p.stdout[:120]!r} err={p.stderr[-160:]!r}")
+        lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
+        if p.returncode == 0 and len(lines) >= 2:
+            return lines[0], lines[-1], cl
+    return None, None, None
+
+
 def fail(msg: str):
     print("FAIL:", msg[:300])
     ntfy("ERROR: " + msg[:140])
@@ -93,38 +115,14 @@ def main():
         fail("Empty query")
 
     # 1) resolve video id + title
-    if re.match(r"https?://", QUERY):
-        target = QUERY
-        p = sh(["yt-dlp", "--no-playlist", "--skip-download",
-                "--print", "id", "--print", "title", target])
-        print(f"[debug] rc={p.returncode} out={p.stdout[:200]!r} err={p.stderr[:400]!r}")
-        lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
-    else:
-        # поиск: на раннерах выдача может отличаться, пробуем два режима
-        target = "ytsearch1:" + QUERY
-        p = sh(["yt-dlp", "--no-playlist", "--skip-download",
-                "--print", "id", "--print", "title", target])
-        print(f"[debug] search rc={p.returncode} out={p.stdout[:200]!r} err={p.stderr[:300]!r}")
-        lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
-        if len(lines) < 2:
-            target = "ytsearch5:" + QUERY
-            p = sh(["yt-dlp", "--flat-playlist", "--print", "id", "--print", "title", target])
-            print(f"[debug] flat rc={p.returncode} out={p.stdout[:300]!r} err={p.stderr[:300]!r}")
-            lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
-            if len(lines) >= 2:
-                # flat-режим: пары id/title; берём первый id и его title
-                vid, title = lines[0], lines[1]
-                print(f"resolved via flat: {vid} | {title}")
-                _finish(vid, title)
-                return
-    if p.returncode != 0 or len(lines) < 2:
-        fail("resolve: " + (p.stderr or p.stdout or f"rc={p.returncode} empty output")[-300:])
-    vid, title = lines[0], lines[-1]
-    print(f"resolved: {vid} | {title}")
-    _finish(vid, title)
+    vid, title, cl = resolve(QUERY)
+    if vid is None:
+        fail("resolve: все клиенты yt-dlp упали (bot-check YouTube)")
+    print(f"resolved via {cl or 'default'}: {vid} | {title}")
+    _finish(vid, title, cl)
 
 
-def _finish(vid, title):
+def _finish(vid, title, cl):
     global QUERY
     fname = f"{slug(title)}-{vid}.dfpwm"
     print("video:", vid, "|", title, "->", fname)
@@ -133,8 +131,12 @@ def _finish(vid, title):
     if os.path.exists(fname):
         print("already in repo, skip conversion")
     else:
-        run(["yt-dlp", "--no-playlist", "-f", "bestaudio",
-             "-o", "src.%(ext)s", f"https://www.youtube.com/watch?v={vid}"])
+        dl = ["yt-dlp", "--no-playlist", "-f", "bestaudio",
+              "-o", "src.%(ext)s"]
+        if cl:
+            dl += ["--extractor-args", f"youtube:player_client={cl}"]
+        dl.append(f"https://www.youtube.com/watch?v={vid}")
+        run(dl)
         srcs = [f for f in glob.glob("src.*") if not f.endswith(".pcm")]
         if not srcs:
             fail("download failed")
