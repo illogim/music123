@@ -573,7 +573,7 @@ local function playRelay(input)
     return "stopped"
   end
 
-  local since = tostring(os.time())
+  local since = tostring(math.floor(os.epoch("utc") / 1000))
   local started = os.epoch("local")
   local tries = 0
   while true do
