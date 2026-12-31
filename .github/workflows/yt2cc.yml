@@ -1,4 +1,4 @@
-name: convert
+name: yt2cc
 on:
   repository_dispatch:
     types: [convert]
@@ -18,6 +18,12 @@ permissions:
 concurrency:
   group: yt-convert
   cancel-in-progress: false
+
+env:
+  QUERY: ${{ github.event.client_payload.query || inputs.query }}
+  JOBID: ${{ github.event.client_payload.jobid || inputs.jobid }}
+  REPO: ${{ github.repository }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
 jobs:
   convert:
@@ -40,9 +46,78 @@ jobs:
         with:
           deno-version: v2.x
       - name: Convert
-        env:
-          QUERY: ${{ github.event.client_payload.query || inputs.query }}
-          JOBID: ${{ github.event.client_payload.jobid || inputs.jobid }}
-          REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python cc2yt.py
+
+  # YouTube банит датацентровые IP (bot-check). Каждый retry = новый раннер
+  # = новый IP; чистый попадается не с первой попытки.
+  retry1:
+    needs: convert
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install yt-dlp
+        run: pip install --quiet yt-dlp
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Convert
+        run: python cc2yt.py
+
+  retry2:
+    needs: retry1
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install yt-dlp
+        run: pip install --quiet yt-dlp
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Convert
+        run: python cc2yt.py
+
+  retry3:
+    needs: retry2
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install yt-dlp
+        run: pip install --quiet yt-dlp
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Convert
         run: python cc2yt.py
