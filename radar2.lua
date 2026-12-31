@@ -490,8 +490,9 @@ local function scope()
                 if col~=back and pr>rank then ink,rank=col,pr end
             end
             local mask=0
+            local backRank=priority[back] or 0
             for i=1,5 do
-                if dots[i]==ink or (rank<priority[back] and dots[i]~=back) then mask=mask+2^(i-1) end
+                if dots[i]==ink or (rank<backRank and dots[i]~=back) then mask=mask+2^(i-1) end
             end
             local idx=x/2+1
             chars[idx],fg[idx],bg[idx]=ink==back and " " or string.char(128+mask),ink,back
