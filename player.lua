@@ -43,6 +43,34 @@ for _, name in ipairs(fs.list("/")) do
 end
 table.sort(files, function(a, b) return a:lower() < b:lower() end)
 
+-- Сохранённые ссылки (плейлист): файл links.txt, строки "имя|url"
+local LINKFILE = "links.txt"
+local links = {}
+do
+  local lf = fs.open(LINKFILE, "r")
+  if lf then
+    while true do
+      local line = lf.readLine()
+      if not line then break end
+      line = line:gsub("^%s+", ""):gsub("%s+$", "")
+      if line ~= "" then
+        local name, url = line:match("^(.-)|(.+)$")
+        if not url then url, name = line, urlBaseName(line) end
+        links[#links + 1] = { name = name, url = url }
+      end
+    end
+    lf.close()
+  end
+end
+local function saveLinks()
+  local lf = fs.open(LINKFILE, "w")
+  if not lf then return end
+  for _, l in ipairs(links) do
+    lf.writeLine(l.name .. "|" .. l.url)
+  end
+  lf.close()
+end
+
 local hasColor = term.isColor()
 local w, h = term.getSize()
 local volume = 1.0
@@ -117,23 +145,28 @@ local function fillLine(y, text, back, fore)
   term.write(" " .. fit(text, w - 2))
 end
 
+local function entryCount()
+  return #files + #links + 1
+end
+
 local function drawMenu(sel)
   term.clear()
-  local count = #files .. " TRK"
+  local count = (#files + #links) .. " TRK"
   fillLine(1, "MUSIC PLAYER" .. string.rep(" ", math.max(1, w - 14 - #count)) .. count, ACCENT, colours.white)
 
   local listH = h - 3
-  local top = math.min(math.max(1, sel - listH + 1), math.max(1, #files - listH + 2))
+  local total = entryCount()
+  local top = math.min(math.max(1, sel - listH + 1), math.max(1, total - listH + 1))
   for row = 1, listH do
     local i = top + row - 1
     local y = row + 2
-    if i == #files + 1 then
+    if i == total then -- строка добавления ссылки
       setColors(colours.black, colours.yellow)
       term.setCursorPos(1, y)
       term.write(string.rep(" ", w))
       setColors(i == sel and ACCENT or colours.black, colours.yellow)
       term.setCursorPos(1, y)
-      term.write(" U " .. fit("YouTube / URL (2-4 min)", w - 6))
+      term.write(" N " .. fit("+ YouTube / raw URL", w - 6))
     elseif i <= #files then
       local dur = fmtTime(fs.getSize(files[i]) / BPS)
       if i == sel then
@@ -149,14 +182,23 @@ local function drawMenu(sel)
       term.setCursorPos(w - 1 - #dur, y)
       term.write(dur)
     else
-      setColors(colours.black, colours.lightGrey)
+      local li = links[i - #files]
+      local nm = fit(li.name, w - 10)
+      if i == sel then
+        setColors(ACCENT, colours.white)
+      else
+        setColors(colours.black, colours.cyan)
+      end
       term.setCursorPos(1, y)
-      term.write(string.rep(" ", w))
+      term.write(" » " .. nm)
+      setColors(colours.black, colours.lightGrey)
+      term.setCursorPos(w - 4, y)
+      term.write("URL")
     end
   end
 
   local freeK = math.floor(fs.getFreeSpace("/") / 1024)
-  fillLine(h, ("U/D pick  Enter play  U yt  Q quit  Free:%dK  Vol:%.2f"):format(freeK, volume), colours.black, colours.lightGrey)
+  fillLine(h, ("U/D pick  Enter play  N add  X del  Q quit  Free:%dK  Vol:%.2f"):format(freeK, volume), colours.black, colours.lightGrey)
   term.setCursorBlink(false)
 end
 
@@ -635,7 +677,7 @@ local function askUrl()
   term.setCursorPos(1, h)
   term.write(string.rep(" ", w))
   term.setCursorPos(1, h)
-  term.write("YouTube URL / search: ")
+  term.write("URL / search: ")
   term.setCursorBlink(true)
   local url = read()
   term.setCursorBlink(false)
@@ -645,6 +687,32 @@ local function askUrl()
 end
 
 -- Главный цикл
+local function quitNow()
+  setColors(colours.black, colours.white)
+  term.clear()
+  term.setCursorPos(1, 1)
+end
+
+-- диалог добавления ссылки в плейлист; возвращает индекс новой записи
+local function addLinkDialog()
+  local text = askUrl()
+  if not text then return nil end
+  local def = urlBaseName(text)
+  setColors(colours.black, colours.white)
+  term.setCursorPos(1, h)
+  term.write(string.rep(" ", w))
+  term.setCursorPos(1, h)
+  term.write("Name [" .. fit(def, w - 14) .. "]: ")
+  term.setCursorBlink(true)
+  local name = read()
+  term.setCursorBlink(false)
+  name = name and name:gsub("^%s+", ""):gsub("%s+$", "") or ""
+  if name == "" then name = def end
+  links[#links + 1] = { name = name, url = text }
+  saveLinks()
+  return #files + #links
+end
+
 local sel = 1
 local argInput = ...
 if argInput and argInput ~= "" then
@@ -654,36 +722,32 @@ end
 while true do
   drawMenu(sel)
   local _, key = os.pullEvent("key")
+  local total = entryCount()
   if key == keys.up then
-    sel = sel > 1 and sel - 1 or #files + 1
+    sel = sel > 1 and sel - 1 or total
   elseif key == keys.down then
-    sel = sel < #files + 1 and sel + 1 or 1
+    sel = sel < total and sel + 1 or 1
+  elseif key == keys.n or ((key == keys.enter or key == keys.space) and sel == total) then
+    local idx = addLinkDialog()
+    if idx then sel = idx end
+  elseif key == keys.x and sel > #files and sel < total then
+    table.remove(links, sel - #files)
+    saveLinks()
+    sel = math.min(sel, entryCount())
   elseif key == keys.u then
     local text = askUrl()
     if text and playInput(text) == "quit" then
-      setColors(colours.black, colours.white)
-      term.clear()
-      term.setCursorPos(1, 1)
+      quitNow()
       return
     end
   elseif key == keys.enter or key == keys.space then
-    if sel == #files + 1 then
-      local text = askUrl()
-      if text and playInput(text) == "quit" then
-        setColors(colours.black, colours.white)
-        term.clear()
-        term.setCursorPos(1, 1)
-        return
-      end
-    else
+    if sel <= #files then
       local cur = sel
       while true do
         local r = playStream({ kind = "file", idx = cur })
         sel = cur
         if r == "quit" then
-          setColors(colours.black, colours.white)
-          term.clear()
-          term.setCursorPos(1, 1)
+          quitNow()
           return
         elseif r == "next" then
           cur = cur % #files + 1
@@ -695,11 +759,15 @@ while true do
           cur = cur -- трек доиграл до конца: циклично повторяем
         end
       end
+    else
+      local li = links[sel - #files]
+      if li and playInput(li.url) == "quit" then
+        quitNow()
+        return
+      end
     end
   elseif key == keys.q then
-    setColors(colours.black, colours.white)
-    term.clear()
-    term.setCursorPos(1, 1)
+    quitNow()
     return
   end
 end
