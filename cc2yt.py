@@ -93,11 +93,13 @@ def main():
 
     # 1) resolve video id + title
     target = QUERY if re.match(r"https?://", QUERY) else "ytsearch1:" + QUERY
+    print("yt-dlp version:", sh(["yt-dlp", "--version"]).stdout.strip())
     p = sh(["yt-dlp", "--no-playlist", "--skip-download",
             "--print", "id", "--print", "title", target])
+    print(f"[debug] rc={p.returncode} out={p.stdout[:200]!r} err={p.stderr[:400]!r}")
     lines = [l.strip() for l in p.stdout.splitlines() if l.strip()]
     if p.returncode != 0 or len(lines) < 2:
-        fail("resolve: " + (p.stderr or p.stdout)[-200:])
+        fail("resolve: " + (p.stderr or p.stdout or f"rc={p.returncode} empty output")[-300:])
     vid, title = lines[0], lines[-1]
     fname = f"{slug(title)}-{vid}.dfpwm"
     print("video:", vid, "|", title, "->", fname)
