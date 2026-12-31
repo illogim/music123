@@ -153,9 +153,9 @@ local function mapDot(X, Y)
     if mx < 0 or mx >= mapW or mz < 0 or mz >= mapH then return nil end
     local row = mapRows[mz + 1]
     if not row then return nil end
-    local byte = row:byte((mx >> 1) + 1)
+    local byte = row:byte(math.floor(mx / 2) + 1)
     if not byte then return nil end
-    local nib = (mx % 2 == 0) and (byte >> 4) or (byte % 16)
+    local nib = (mx % 2 == 0) and (math.floor(byte / 16)) or (byte % 16)
     return PALCHAR:sub(nib + 1, nib + 1)
 end
 local function nickOf(t)
@@ -420,9 +420,9 @@ local function scope()
                 local wx=center_x+(x-(mw-0.5))*scale/2
                 local mxi=math.floor((wx-mapOX)/mapStep)
                 if mxi>=0 and mxi<mapW then
-                    local byte=mapRow:byte((mxi>>1)+1)
+                    local byte=mapRow:byte(math.floor(mxi/2)+1)
                     if byte then
-                        local nib=(mxi%2==0) and (byte>>4) or (byte%16)
+                        local nib=(mxi%2==0) and (math.floor(byte/16)) or (byte%16)
                         c=PALCHAR:sub(nib+1,nib+1)
                     end
                 end
