@@ -52,7 +52,8 @@ def encode_dfpwm(pcm: bytes) -> bytes:
             out.append(acc)
             acc = nbits = 0
     if nbits:
-        out.append(acc << (8 - nbits))
+        # acc уже выровнен по старшим битам байта, младшие = нулевой паддинг
+        out.append(acc)
     return bytes(out)
 
 
