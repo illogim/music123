@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import urllib.request
+import urllib.parse
 
 QUERY = os.environ["QUERY"].strip()
 JOBID = re.sub(r"[^a-zA-Z0-9]", "", os.environ.get("JOBID", "manual"))[:16] or "manual"
@@ -77,6 +78,111 @@ def run(cmd, **kw):
         raise RuntimeError("cmd failed: " + " ".join(cmd)[:120])
 
 
+def _http_get(url, timeout=60):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (yt2cc)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+COBALT_ENDPOINTS = [
+    "https://cobalt-api.kwiatekmiki.com",
+    "https://cobalt-api.meowing.de",
+    "https://cobalt-backend.canine.tools",
+    "https://api.c.imput.net",
+]
+
+INVIDIOUS_INSTANCES = [
+    "https://inv.nadeko.net",
+    "https://invidious.nerdvpn.de",
+    "https://yewtu.be",
+    "https://invidious.private.coffee",
+    "https://iv.melmac.space",
+    "https://invidious.f5.si",
+]
+
+
+def cobalt_audio(vid):
+    """Скачивает аудио через публичные cobalt-инстансы. Путь файла или None."""
+    body = json.dumps({
+        "url": f"https://www.youtube.com/watch?v={vid}",
+        "downloadMode": "audio",
+    }).encode("utf-8")
+    for base in COBALT_ENDPOINTS:
+        try:
+            req = urllib.request.Request(
+                base.rstrip("/") + "/", data=body, method="POST",
+                headers={"Accept": "application/json",
+                         "Content-Type": "application/json",
+                         "User-Agent": "yt2cc"})
+            with urllib.request.urlopen(req, timeout=60) as r:
+                resp = json.loads(r.read().decode("utf-8", "replace"))
+            url = resp.get("url")
+            if resp.get("status") in ("tunnel", "redirect", "tunnel-redirect") and url:
+                data = _http_get(url, timeout=180)
+                if len(data) > 50000:
+                    with open("src_cobalt.m4a", "wb") as fh:
+                        fh.write(data)
+                    print(f"cobalt ok: {base} ({len(data)} bytes)")
+                    return "src_cobalt.m4a"
+        except Exception as e:  # noqa: BLE001
+            print(f"cobalt fail {base}: {str(e)[:90]}")
+    return None
+
+
+def invidious_audio(vid):
+    """Скачивает аудио (itag 140 m4a) через инстансы Invidious."""
+    for base in INVIDIOUS_INSTANCES:
+        try:
+            data = _http_get(f"{base}/latest_version?id={vid}&itag=140&local=true",
+                             timeout=120)
+            if len(data) > 100000:
+                with open("src_inv.m4a", "wb") as fh:
+                    fh.write(data)
+                print(f"invidious ok: {base} ({len(data)} bytes)")
+                return "src_inv.m4a"
+        except Exception as e:  # noqa: BLE001
+            print(f"invidious fail {base}: {str(e)[:90]}")
+    return None
+
+
+def invidious_search(query):
+    for base in INVIDIOUS_INSTANCES:
+        try:
+            data = _http_get(f"{base}/api/v1/search?q={urllib.parse.quote(query)}"
+                             f"&type=video", timeout=30)
+            j = json.loads(data.decode("utf-8", "replace"))
+            if isinstance(j, list) and j:
+                return j[0].get("videoId"), j[0].get("title") or "track"
+        except Exception:
+            continue
+    return None, None
+
+
+def resolve_fallback(query):
+    """yt-dlp забанили -> качаем через cobalt/invidious. (vid, title, src) или None."""
+    m = re.search(r"(?:[?&]v=|youtu\.be/|/shorts/)([A-Za-z0-9_-]{11})", query)
+    vid = m.group(1) if m else None
+    if vid:
+        title = None
+        try:
+            data = _http_get("https://www.youtube.com/oembed?url="
+                             f"https://www.youtube.com/watch?v={vid}&format=json",
+                             timeout=20)
+            title = json.loads(data.decode("utf-8", "replace")).get("title")
+        except Exception:
+            pass
+        src = cobalt_audio(vid) or invidious_audio(vid)
+        if src:
+            return vid, (title or "track"), src
+    elif not re.match(r"https?://", query):
+        vid, title = invidious_search(query)
+        if vid:
+            src = cobalt_audio(vid) or invidious_audio(vid)
+            if src:
+                return vid, title, src
+    return None, None, None
+
+
 def slug(title: str) -> str:
     t = re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-").lower()
     return t[:32] or "track"
@@ -116,13 +222,18 @@ def main():
 
     # 1) resolve video id + title
     vid, title, cl = resolve(QUERY)
+    src_pre = None
     if vid is None:
-        fail("resolve: все клиенты yt-dlp упали (bot-check YouTube)")
-    print(f"resolved via {cl or 'default'}: {vid} | {title}")
-    _finish(vid, title, cl)
+        print("[fallback] yt-dlp забанен, пробую cobalt/invidious")
+        vid, title, src_pre = resolve_fallback(QUERY)
+        if vid is None:
+            fail("resolve: все пути упали (bot-check YouTube)")
+        cl = None
+    print(f"resolved via {cl or 'fallback'}: {vid} | {title}")
+    _finish(vid, title, cl, src_pre)
 
 
-def _finish(vid, title, cl):
+def _finish(vid, title, cl, src_pre=None):
     global QUERY
     fname = f"{slug(title)}-{vid}.dfpwm"
     print("video:", vid, "|", title, "->", fname)
@@ -131,22 +242,30 @@ def _finish(vid, title, cl):
     if os.path.exists(fname):
         print("already in repo, skip conversion")
     else:
-        dl = ["yt-dlp", "--no-playlist", "-f", "bestaudio",
-              "-o", "src.%(ext)s"]
-        if cl:
-            dl += ["--extractor-args", f"youtube:player_client={cl}"]
-        dl.append(f"https://www.youtube.com/watch?v={vid}")
-        run(dl)
-        srcs = [f for f in glob.glob("src.*") if not f.endswith(".pcm")]
-        if not srcs:
-            fail("download failed")
-        run(["ffmpeg", "-y", "-i", srcs[0], "-vn", "-ar", "48000", "-ac", "1",
+        src = src_pre
+        if not src:
+            dl = ["yt-dlp", "--no-playlist", "-f", "bestaudio",
+                  "-o", "src.%(ext)s"]
+            if cl:
+                dl += ["--extractor-args", f"youtube:player_client={cl}"]
+            dl.append(f"https://www.youtube.com/watch?v={vid}")
+            run(dl)
+            srcs = [f for f in glob.glob("src.*") if not f.endswith(".pcm")]
+            if not srcs:
+                fail("download failed")
+            src = srcs[0]
+        run(["ffmpeg", "-y", "-i", src, "-vn", "-ar", "48000", "-ac", "1",
              "-c:a", "pcm_s8", "-f", "s8", "src.pcm"])
         with open("src.pcm", "rb") as fh:
             dfpwm = encode_dfpwm(fh.read())
         with open(fname, "wb") as fh:
             fh.write(dfpwm)
-        for f in srcs + ["src.pcm"]:
+        cleanup = ["src.pcm"]
+        if not src_pre:
+            cleanup += [f for f in glob.glob("src.*") if f != "src.pcm"]
+        if src_pre:
+            cleanup.append(src_pre)
+        for f in cleanup:
             try:
                 os.remove(f)
             except OSError:
