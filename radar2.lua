@@ -429,6 +429,7 @@ local function scope()
                     end
                 end
             end
+            local onMap = c ~= nil
             if not c then
                 c="f"
                 if origin and d<r then c="b" end
@@ -439,7 +440,7 @@ local function scope()
                     c=(-v<u*0.16 and "a" or "c")
                 end
             end
-            if abs(dx%step-step/2)<0.55 and abs(dy%step-step/2)<0.55 then c="7" end
+            if not onMap and abs(dx%step-step/2)<0.55 and abs(dy%step-step/2)<0.55 then c="7" end
             if origin and d<=r+1 then
                 if (abs(dx)<0.6 or abs(dy)<0.6) and floor(d)%3~=0 then c="8" end
                 if abs(d-r/3)<0.45 or abs(d-2*r/3)<0.45 then c="8" end
