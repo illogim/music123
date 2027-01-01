@@ -575,7 +575,11 @@ local function playEntry(e, list, pos)
   if e.kind == "file" then
     return playStream({ kind = "file", idx = e.idx }, info)
   end
-  printError("Ne .dfpwm ssylka: " .. tostring(e.url))
+  local url = e.url
+  if url:match("^https?://") and url:lower():sub(-6) == ".dfpwm" then
+    return playStream({ kind = "url", url = url }, info)
+  end
+  printError("Nuzhna pryamaya .dfpwm ssylka: " .. tostring(url))
   sleep(1.5)
   return "done"
 end
