@@ -1,12 +1,11 @@
 -- player.lua - DFPWM-плеер для CC: Tweaked
--- Локальные .dfpwm файлы + YouTube через GitHub Actions!
--- Жмёшь U, кидаешь ссылку на ютуб (или название песни) - через 2-4 минуты
--- трек сконвертируется на GitHub и заиграет + сохранится в репозиторий.
+-- Локальные .dfpwm файлы + прямые .dfpwm ссылки (raw.githubusercontent.com и т.п.)
+-- N - добавить прямую ссылку на .dfpwm в плейлист, U - сыграть ссылку один раз.
 --
--- Меню:     Up/Down - выбор, Enter - играть, U - YouTube/ссылка, Q - выход
+-- Меню:     Up/Down - выбор, Enter - играть, N - добавить ссылку, U - ссылка разово, Q - выход
 -- При игре: Left/Right - перемотка +-10 сек, Up/Down - пред./след. трек
---           +/- - громкость, Space - пауза, Esc - меню, Q - выход
--- Запуск:   player <youtube-ссылка или ссылка на .dfpwm>
+--           +/- - громкость, Space - пауза, Esc/Backspace - меню, Q - выход
+-- Запуск:   player <ссылка на .dfpwm>
 
 local dfpwm = require "cc.audio.dfpwm"
 
@@ -15,17 +14,6 @@ local BPS = 48000 / 8     -- 6000 байт DFPWM в секунду
 local BPMILLI = 6         -- байт DFPWM в миллисекунду
 local SEEK = BPS * 10     -- 10 секунд перемотки
 local START_QUEUE = 8192  -- стартовая глубина очереди, калибруется по факту
-
-local GH_REPO = "illogim/music123"
--- токен лежит в файле gh_token рядом с плеером (первая строка - ghp_...)
-local GH_TOKEN = ""
-do
-  local tf = fs.open("gh_token", "r")
-  if tf then
-    GH_TOKEN = ((tf.readLine() or ""):gsub("%s+", ""))
-    tf.close()
-  end
-end
 
 local ACCENT = colours.red
 
@@ -149,7 +137,8 @@ local function entryCount()
   return #files + #links + 1
 end
 
-local function drawMenu(sel)
+local function drawMenu(sel, confirm)
+  confirm = confirm and sel <= #files
   term.clear()
   local count = (#files + #links) .. " TRK"
   fillLine(1, "MUSIC PLAYER" .. string.rep(" ", math.max(1, w - 14 - #count)) .. count, ACCENT, colours.white)
@@ -166,7 +155,7 @@ local function drawMenu(sel)
       term.write(string.rep(" ", w))
       setColors(i == sel and ACCENT or colours.black, colours.yellow)
       term.setCursorPos(1, y)
-      term.write(" N " .. fit("+ YouTube / raw URL", w - 6))
+      term.write(" N " .. fit("+ .dfpwm URL", w - 6))
     elseif i <= #files then
       local dur = fmtTime(fs.getSize(files[i]) / BPS)
       if i == sel then
@@ -204,7 +193,11 @@ local function drawMenu(sel)
   end
 
   local freeK = math.floor(fs.getFreeSpace("/") / 1024)
-  fillLine(h, ("U/D pick  Enter play  N add  X del  Q quit  Free:%dK  Vol:%.2f"):format(freeK, volume), colours.black, colours.lightGrey)
+  if confirm then
+    fillLine(h, "X snova - udalit fajl NAVSEGDA  (drugaya klavisha - otmena)", colours.red, colours.white)
+  else
+    fillLine(h, ("U/D pick  Enter play  N add  X del  BkSp/Q quit  Free:%dK  Vol:%.2f"):format(freeK, volume), colours.black, colours.lightGrey)
+  end
   term.setCursorBlink(false)
 end
 
@@ -284,7 +277,7 @@ local function drawPlay(label, title, artist, pos, total, paused)
     x = x + #s[1] + 3
   end
 
-  fillLine(h, "L/R 10s   U/D track   +/- vol   SPC pause   Esc menu", colours.black, colours.lightGrey)
+  fillLine(h, "L/R 10s   U/D track   +/- vol   SPC pause   BkSp menu", colours.black, colours.lightGrey)
   term.setCursorBlink(false)
 end
 
@@ -363,7 +356,7 @@ local function sourceSize(src, hnd)
 end
 
 -- общий движок воспроизведения для файла/прямой ссылки
-local function playStream(src)
+local function playStream(src, list)
   local handle, err = openSource(src, 0)
   if not handle then
     printError(tostring(err or "Cannot open source"))
@@ -372,8 +365,14 @@ local function playStream(src)
   end
 
   local total = sourceSize(src, handle)
-  local name = src.kind == "file" and (files[src.idx]:gsub("%.dfpwm$", "")) or urlBaseName(src.url)
+  local name
+  if src.kind == "file" then
+    name = (files[src.idx]:gsub("%.dfpwm$", ""))
+  else
+    name = urlBaseName(src.url)
+  end
   local label = src.kind == "file" and ("TRACK " .. src.idx .. "/" .. #files) or "STREAM"
+  if list then label = "TRACK " .. list.pos .. "/" .. list.n .. (src.kind == "url" and " (LINK)" or "") end
 
   local decoder = dfpwm.make_decoder()
   local pos = 0          -- байт отправлено в динамик
@@ -469,8 +468,8 @@ local function playStream(src)
         paused = true
       end
       draw(true)
-    elseif k == keys.escape then
-      request = "stopped"
+    elseif k == keys.escape or k == keys.backspace then
+      request = "stopped"   -- nazad v menu, ne zakryvaya programmu
     elseif k == keys.left then
       pendingSeek = math.max(0, audible - SEEK)
     elseif k == keys.right then
@@ -556,134 +555,63 @@ local function playStreamLoop(src)
 end
 
 --------------------------------------------------------------------------------
--- YouTube через GitHub Actions: dispatch -> конвертация -> ссылка через ntfy
+-- ЕДИНЫЙ ПЛЕЙЛИСТ: файлы + ссылки. Down/Up = след./пред. трек, конец трека = следующий
 --------------------------------------------------------------------------------
-
-local function jsonEncode(t)
-  return textutils.serialiseJSON(t)
+-- список: { {kind="file", idx=n, name=...}, {kind="link", idx=n, name=..., url=...} }
+local function buildPlaylist()
+  local list = {}
+  for i, f in ipairs(files) do
+    list[#list + 1] = { kind = "file", idx = i, name = (f:gsub("%.dfpwm$", "")) }
+  end
+  for i, l in ipairs(links) do
+    list[#list + 1] = { kind = "link", idx = i, name = l.name, url = l.url }
+  end
+  return list
 end
 
-local function jsonDecode(str)
-  local ok, res = pcall(textutils.unserialiseJSON, str)
-  if ok and type(res) == "table" then return res end
-  return nil
+-- играет ОДИН трек списка; возвращает результат playStream
+local function playEntry(e, list, pos)
+  local info = { pos = pos, n = #list }
+  if e.kind == "file" then
+    return playStream({ kind = "file", idx = e.idx }, info)
+  end
+  printError("Ne .dfpwm ssylka: " .. tostring(e.url))
+  sleep(1.5)
+  return "done"
 end
 
--- запустить конвертацию на GitHub: true = принято
-local function ghDispatch(jobid, query)
-  local body = jsonEncode({
-    event_type = "convert",
-    client_payload = { jobid = jobid, query = query },
-  })
-  local h, err = http.post(
-    "https://api.github.com/repos/" .. GH_REPO .. "/dispatches", body, {
-      ["Authorization"] = "token " .. GH_TOKEN,
-      ["Accept"] = "application/vnd.github+json",
-      ["User-Agent"] = "cc-music-player",
-      ["Content-Type"] = "application/json",
-    })
-  if not h then
-    printError(tostring(err or "Cannot reach api.github.com"))
-    return false
-  end
-  local code = h.getResponseCode and h.getResponseCode() or 0
-  pcall(h.close)
-  if code == 204 then return true end
-  if code == 401 or code == 403 then
-    printError("GitHub " .. code .. ": bad token (GH_TOKEN in player.lua)")
-  elseif code == 404 then
-    printError("GitHub 404: repo " .. GH_REPO .. " not found")
-  else
-    printError("GitHub returned " .. code)
-  end
-  return false
-end
-
--- запрос на GitHub: ждём ссылку через ntfy и играем
-local function playRelay(input)
-  if not http then
-    printError("HTTP is disabled on this server")
-    sleep(1.5)
-    return "stopped"
-  end
-  if GH_TOKEN == "" then
-    printError("Нет файла gh_token - создай его и вставь токен (ghp_)")
-    sleep(2)
-    return "stopped"
-  end
-
-  local jobid = string.format("%x%04x", os.time(), math.random(1, 65535))
-  local resTopic = "svinyt-res-" .. jobid
-  drawPlay("RELAY", "Sending to GitHub...", nil, 0, nil, false)
-
-  if not ghDispatch(jobid, input) then
-    sleep(2)
-    return "stopped"
-  end
-
-  local since = tostring(math.floor(os.epoch("utc") / 1000))
-  local started = os.epoch("local")
-  local tries = 0
+-- главный цикл плеера: крутит треки, пока не вернутся в меню
+local function playPlaylist(startPos)
+  local list = buildPlaylist()
+  if #list == 0 then return end
+  local pos = ((startPos - 1) % #list) + 1
   while true do
-    tries = tries + 1
-    drawPlay("RELAY", "Converting" .. string.rep(".", (tries % 4) + 1) .. " 2-4 min", nil, 0, nil, false)
-
-    local resp = http.get("https://ntfy.sh/" .. resTopic .. "/json?poll=1&since=" .. since)
-    if resp then
-      local body = resp.readAll()
-      pcall(resp.close)
-      for line in body:gmatch("[^\r\n]+") do
-        local ev = jsonDecode(line)
-        if ev and ev.event == "message" and type(ev.message) == "string" then
-          local msg = ev.message
-          if msg:sub(1, 6) == "ERROR:" then
-            if msg:find("bot", 1, true) then
-              -- воркфлоу сам перезапускается на новом раннере - ждём дальше
-            else
-              printError(msg)
-              sleep(2.5)
-              return "stopped"
-            end
-          elseif msg:match("^https?://") then
-            -- готово: играем прямую ссылку циклично
-            return playStreamLoop({ kind = "url", url = msg })
-          end
-        end
-      end
-    end
-
-    if (os.epoch("local") - started) / 1000 > 600 then
-      printError("Timeout: GitHub did not answer in 10 min")
-      sleep(2)
-      return "stopped"
-    end
-
-    local ev, p1 = pullEvent(3)
-    if ev == "key" and (p1 == keys.escape or p1 == keys.q) then
-      return "stopped"
-    elseif ev == "terminate" then
-      return "quit"
-    end
+    local r = playEntry(list[pos], list, pos)
+    if r == "quit" then return "quit", pos end
+    if r == "stopped" then return "stopped", pos end
+    -- done / next -> следующий, prev -> предыдущий
+    if r == "prev" then pos = ((pos - 2) % #list) + 1
+    else pos = (pos % #list) + 1 end
   end
 end
 
--- выбор способа: локальный файл или YouTube/прямая ссылка
+-- играет прямую .dfpwm-ссылку
 local function playInput(text)
-  if text:match("^https?://") then
-    if text:lower():sub(-6) == ".dfpwm" then
-      return playStreamLoop({ kind = "url", url = text })
-    end
+  if text:match("^https?://") and text:lower():sub(-6) == ".dfpwm" then
+    return playStreamLoop({ kind = "url", url = text })
   end
-  return playRelay(text)
+  printError("Nuzhna pryamaya ssylka na .dfpwm (raw.githubusercontent.com/...)")
+  sleep(2)
+  return "stopped"
 end
 
--- запрос URL/поиска в меню
+-- запрос ссылки на .dfpwm
 local function askUrl()
   setColors(colours.black, colours.white)
   term.setCursorPos(1, h)
   term.write(string.rep(" ", w))
   term.setCursorPos(1, h)
-  term.write("URL / search: ")
+  term.write(".dfpwm URL: ")
   term.setCursorBlink(true)
   local url = read()
   term.setCursorBlink(false)
@@ -725,20 +653,35 @@ if argInput and argInput ~= "" then
   playInput(argInput)
 end
 
+local confirmDel = false
 while true do
-  drawMenu(sel)
+  drawMenu(sel, confirmDel)
   local _, key = os.pullEvent("key")
   local total = entryCount()
   if key == keys.up then
     sel = sel > 1 and sel - 1 or total
+    confirmDel = false
   elseif key == keys.down then
     sel = sel < total and sel + 1 or 1
+    confirmDel = false
   elseif key == keys.n or ((key == keys.enter or key == keys.space) and sel == total) then
     local idx = addLinkDialog()
     if idx then sel = idx end
-  elseif key == keys.x and sel > #files and sel < total then
-    table.remove(links, sel - #files)
-    saveLinks()
+  elseif key == keys.x or key == keys.delete then
+    if sel <= #files then
+      -- локальный файл: стираем с диска только после повторного X
+      if confirmDel then
+        fs.delete(files[sel])
+        table.remove(files, sel)
+        confirmDel = false
+      else
+        confirmDel = true
+      end
+    elseif sel < total then
+      table.remove(links, sel - #files)
+      saveLinks()
+      confirmDel = false
+    end
     sel = math.min(sel, entryCount())
   elseif key == keys.u then
     local text = askUrl()
@@ -747,33 +690,17 @@ while true do
       return
     end
   elseif key == keys.enter or key == keys.space then
-    if sel <= #files then
-      local cur = sel
-      while true do
-        local r = playStream({ kind = "file", idx = cur })
-        sel = cur
-        if r == "quit" then
-          quitNow()
-          return
-        elseif r == "next" then
-          cur = cur % #files + 1
-        elseif r == "prev" then
-          cur = (cur - 2) % #files + 1
-        elseif r == "stopped" then
-          break
-        else
-          cur = cur -- трек доиграл до конца: циклично повторяем
-        end
-      end
-    else
-      local li = links[sel - #files]
-      if li and playInput(li.url) == "quit" then
-        quitNow()
-        return
-      end
+    -- запускаем единый плейлист с выбранного трека (файл или ссылка)
+    local r, cur = playPlaylist(sel)
+    if cur and cur >= 1 and cur <= entryCount() then sel = cur end
+    if r == "quit" then
+      quitNow()
+      return
     end
-  elseif key == keys.q then
+  elseif key == keys.q or key == keys.backspace then
     quitNow()
     return
+  else
+    confirmDel = false
   end
 end
